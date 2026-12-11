@@ -16,8 +16,9 @@ These tracked sources are canonical, not a floating copy of another plugin.
   It never tags, builds, releases or dispatches another workflow.
 - **Build** has no version, tag or bump input. It uses the immutable dispatch SHA
   on the configured default branch, preflights checked-in source/version and
-  existing release/tag conflicts before native work, then tests, signs,
-  notarizes and validates the final distribution and installed plugin.
+  existing release/tag conflicts before native work, then tests, signs the
+  Windows 4DX and macOS bundle, notarizes and validates the final distribution
+  and installed plugin.
 - Only successful acceptance permits publication of `vVERSION` at the exact
   built SHA. Never overwrite releases/assets or move a tag. A same-SHA tag
   without a release may be reused. Tag pushes never publish automatically.

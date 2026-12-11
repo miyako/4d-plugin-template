@@ -60,11 +60,12 @@ def assert_contract(workflows, action, contract, config):
             if isinstance(needs, str):
                 needs = [needs]
             assert needs == dependencies
-            assert actual.get("permissions", workflow["permissions"]) == (
-                {"contents": "write"} if filename == "bump-version.yml"
-                or filename == "release.yml" and job == "publish"
-                else {"contents": "read"}
-            )
+            expected_permissions = {"contents": "read"}
+            if filename == "bump-version.yml" or filename == "release.yml" and job == "publish":
+                expected_permissions = {"contents": "write"}
+            elif filename == "release.yml" and job == "sign-windows":
+                expected_permissions = {"contents": "read", "id-token": "write"}
+            assert actual.get("permissions", workflow["permissions"]) == expected_permissions
             if "uses" not in actual:
                 checkouts = [step for step in steps(workflow, job)
                              if step.get("uses", "").startswith("actions/checkout@")]
@@ -174,8 +175,26 @@ def assert_contract(workflows, action, contract, config):
     )
     assert release["jobs"]["build"]["uses"] == "./.github/workflows/test.yml"
     assert set(release["jobs"]["build"]) == {"needs", "if", "uses"}
-    for job in ("build", "sign-package"):
+    for job in ("build", "sign-windows", "sign-package"):
         assert release["jobs"][job]["if"] == expected_if
+    assert release["jobs"]["sign-windows"]["environment"] == config["signing_environment"]
+    assert release["jobs"]["verify-windows"]["environment"] == config["signing_environment"]
+    winsteps = steps(release, "sign-windows")
+    assert winsteps.index(named(release, "sign-windows", "Validate tested Windows input")) < winsteps.index(
+        named(release, "sign-windows", "Sign Windows executable"))
+    assert winsteps.index(named(release, "sign-windows", "Sign Windows executable")) < winsteps.index(
+        named(release, "sign-windows", "Verify Windows signature"))
+    windows_sign = named(release, "sign-windows", "Sign Windows executable")
+    assert windows_sign["with"]["file-digest"] == "SHA256"
+    assert windows_sign["with"]["timestamp-digest"] == "SHA256"
+    assert windows_sign["with"]["timestamp-rfc3161"] == "http://timestamp.acs.microsoft.com"
+    assert windows_sign["with"]["cache-dependencies"] == "false"
+    assert "@@PRODUCT@@" not in windows_sign["with"]["files"]
+    assert "verify_windows_distribution.py" in named(
+        release, "verify-windows", "Verify final Windows distribution")["run"]
+    assert "verify-windows-signature.ps1" in named(
+        release, "verify-windows", "Verify final Windows distribution")["run"]
+    assert "--signed-windows" in named(release, "sign-package", "Assemble verified source-bound inputs")["run"]
     assert release["jobs"]["sign-package"]["environment"] == config["signing_environment"]
     sign = named(release, "sign-package", "Developer ID sign, notarize, and package")
     secrets = {
@@ -205,15 +224,21 @@ def assert_contract(workflows, action, contract, config):
         workflow = test if job == "package-layout" else release
         downloads = [step["with"] for step in steps(workflow, job)
                      if step.get("uses") == "actions/download-artifact@v4"]
-        assert downloads == [
+        expected_downloads = [
             {"name": "native-macos-${{ github.sha }}", "path": ".package-inputs/macos"},
             {"name": "native-windows-${{ github.sha }}", "path": ".package-inputs/windows"},
         ]
+        if job == "sign-package":
+            expected_downloads.append({"name": "signed-windows-${{ github.sha }}", "path": ".signed-distribution"})
+        assert downloads == expected_downloads
     publish_steps = steps(release, "publish")
     assert publish_steps[2]["with"] == {"name": signed_name, "path": ".signed-distribution"}
     assert len(publish_steps) == 4
     publication = publish_steps[3]
-    assert publication["env"] == {"GH_TOKEN": "${{ github.token }}"}
+    assert publication["env"] == {
+        "GH_TOKEN": "${{ github.token }}",
+        "WINDOWS_CHECKSUMS_SHA256": "${{ needs.verify-windows.outputs.checksums-sha256 }}",
+    }
     assert publication["run"] == contract["publication_helper"]
     assert set(action["inputs"]) == set(contract["tool4d_inputs"])
     assert all(value["required"] == "true" and "default" not in value

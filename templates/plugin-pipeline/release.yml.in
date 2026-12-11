@@ -37,8 +37,74 @@ jobs:
     needs: authorize
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/@@RELEASE_BRANCH@@'
     uses: ./.github/workflows/test.yml
-  sign-package:
+  sign-windows:
     needs: build
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/@@RELEASE_BRANCH@@'
+    runs-on: windows-latest
+    environment: @@SIGNING_ENVIRONMENT@@
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          submodules: recursive
+          fetch-depth: 0
+      - name: Verify pipeline ownership
+        run: python3 scripts/check_pipeline.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-windows-${{ github.sha }}
+          path: .package-inputs/windows
+      - name: Validate tested Windows input
+        shell: pwsh
+        run: |
+          python3 scripts/package.py verify-windows-input --inputs .package-inputs/windows
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Path .signed-distribution | Out-Null
+          Copy-Item -LiteralPath '.package-inputs/windows/payload/@@PRODUCT@@.bundle/Contents/Windows64/@@PRODUCT@@.4DX' -Destination '.signed-distribution/@@PRODUCT@@.4DX'
+      - name: Authenticate to Azure
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Sign Windows executable
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: ${{ vars.ARTIFACT_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.ARTIFACT_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.ARTIFACT_SIGNING_PROFILE }}
+          files: ${{ github.workspace }}\.signed-distribution\@@PRODUCT@@.4DX
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          cache-dependencies: false
+          exclude-environment-credential: true
+          exclude-workload-identity-credential: true
+          exclude-managed-identity-credential: true
+          exclude-shared-token-cache-credential: true
+          exclude-visual-studio-credential: true
+          exclude-visual-studio-code-credential: true
+          exclude-azure-cli-credential: false
+          exclude-azure-powershell-credential: true
+          exclude-azure-developer-cli-credential: true
+          exclude-interactive-browser-credential: true
+      - name: Verify Windows signature
+        shell: pwsh
+        env:
+          PROFILE_EKU: ${{ vars.ARTIFACT_SIGNING_PROFILE_EKU }}
+        run: ./scripts/verify-windows-signature.ps1 -Path '.signed-distribution/@@PRODUCT@@.4DX' -ProfileEku $env:PROFILE_EKU
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signed-windows-${{ github.sha }}
+          path: .signed-distribution/@@PRODUCT@@.4DX
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 2
+  sign-package:
+    needs: [build, sign-windows]
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/@@RELEASE_BRANCH@@'
     runs-on: macos-latest
     environment: @@SIGNING_ENVIRONMENT@@
@@ -58,8 +124,15 @@ jobs:
         with:
           name: native-windows-${{ github.sha }}
           path: .package-inputs/windows
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-windows-${{ github.sha }}
+          path: .signed-distribution
       - name: Assemble verified source-bound inputs
-        run: python3 scripts/package.py assemble --inputs .package-inputs --output .release-package
+        run: |
+          python3 scripts/package.py assemble --inputs .package-inputs --output .release-package --signed-windows .signed-distribution/@@PRODUCT@@.4DX
+          rm .signed-distribution/@@PRODUCT@@.4DX
+          rmdir .signed-distribution
       - name: Developer ID sign, notarize, and package
         id: sign
         env:
@@ -99,8 +172,37 @@ jobs:
           include-hidden-files: true
           if-no-files-found: error
           retention-days: 14
-  publish:
+  verify-windows:
     needs: sign-package
+    runs-on: windows-latest
+    environment: @@SIGNING_ENVIRONMENT@@
+    outputs:
+      checksums-sha256: ${{ steps.accept.outputs.checksums-sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          submodules: recursive
+          fetch-depth: 0
+      - name: Verify pipeline ownership
+        run: python3 scripts/check_pipeline.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: @@PRODUCT@@-signed-packages-${{ github.sha }}
+          path: .signed-distribution
+      - name: Verify final Windows distribution
+        id: accept
+        shell: pwsh
+        env:
+          PROFILE_EKU: ${{ vars.ARTIFACT_SIGNING_PROFILE_EKU }}
+        run: |
+          python3 scripts/verify_windows_distribution.py --directory .signed-distribution --output .signed-extracted
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          ./scripts/verify-windows-signature.ps1 -Path '.signed-extracted/@@PRODUCT@@.bundle/Contents/Windows64/@@PRODUCT@@.4DX' -ProfileEku $env:PROFILE_EKU
+          $digest = (Get-FileHash -LiteralPath .signed-distribution/SHA256SUMS -Algorithm SHA256).Hash.ToLowerInvariant()
+          "checksums-sha256=$digest" >> $env:GITHUB_OUTPUT
+  publish:
+    needs: [sign-package, verify-windows]
     runs-on: macos-latest
     permissions:
       contents: write
@@ -119,4 +221,5 @@ jobs:
       - name: Publish tag-bound draft after checking uploaded checksums
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/publish_release.py --directory .signed-distribution --output .publish-extracted
+          WINDOWS_CHECKSUMS_SHA256: ${{ needs.verify-windows.outputs.checksums-sha256 }}
+        run: python3 scripts/publish_release.py --directory .signed-distribution --output .publish-extracted --windows-checksums-sha256 "$WINDOWS_CHECKSUMS_SHA256"

@@ -26,6 +26,8 @@ HELPER_FILES = {
     "scripts/release_checks.py": "scripts/release_checks.py",
     "scripts/sign-package.sh": "scripts/sign-package.sh",
     "scripts/verify_distribution.py": "scripts/verify_distribution.py",
+    "scripts/verify_windows_distribution.py": "scripts/verify_windows_distribution.py",
+    "scripts/verify-windows-signature.ps1": "scripts/verify-windows-signature.ps1",
     "scripts/publish_release.py": "scripts/publish_release.py",
     "scripts/verify_release.py": "scripts/verify_release.py",
     "scripts/check_pipeline.py": "scripts/check_pipeline.py",

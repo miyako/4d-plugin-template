@@ -2,6 +2,7 @@
 """Publish a new source-bound release only after final and draft byte acceptance."""
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -73,8 +74,14 @@ def preflight():
     return repository, binding, tag, remote_ref
 
 
-def publish(directory, output):
+def publish(directory, output, windows_checksums_sha256):
     directory, output = Path(directory).absolute(), Path(output).absolute()
+    package.no_symlink_path(directory / "SHA256SUMS")
+    if (not isinstance(windows_checksums_sha256, str)
+            or not re.fullmatch(r"[0-9a-f]{64}", windows_checksums_sha256)
+            or hashlib.sha256((directory / "SHA256SUMS").read_bytes()).hexdigest()
+            != windows_checksums_sha256):
+        raise PublicationError("Windows acceptance does not match distribution checksums")
     repository, binding, tag, remote_ref = preflight()
     draft = directory.parent / ".draft-upload-check"
     extracted = directory.parent / ".draft-extracted"
@@ -87,8 +94,8 @@ def publish(directory, output):
         api(f"repos/{repository}/git/refs", ref=f"refs/tags/{tag}", sha=binding["source_commit"])
     notes = (
         f"Source commit: `{binding['source_commit']}`\n\n"
-        "macOS universal: Developer ID signed and notarized. Windows x64: included, "
-        "not Authenticode signed. Verify SHA256SUMS before installation."
+        "macOS universal: Developer ID signed and notarized. Windows x64: "
+        "Authenticode signed and timestamped. Verify SHA256SUMS before installation."
     )
     files = package.files_in(directory)
     command(["gh", "release", "create", tag, *[str(files[name]) for name in sorted(files)],
@@ -109,17 +116,19 @@ def main(argv=None):
     parser.add_argument("--preflight", action="store_true", help="Read-only checks before native work")
     parser.add_argument("--directory", type=Path)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--windows-checksums-sha256")
     args = parser.parse_args(argv)
-    if args.preflight and (args.directory or args.output):
+    if args.preflight and (args.directory or args.output or args.windows_checksums_sha256):
         parser.error("--preflight cannot publish a distribution")
-    if not args.preflight and (args.directory is None or args.output is None):
-        parser.error("publication requires --directory and --output")
+    if not args.preflight and (args.directory is None or args.output is None
+                               or args.windows_checksums_sha256 is None):
+        parser.error("publication requires --directory, --output and --windows-checksums-sha256")
     try:
         if args.preflight:
             repository, binding, tag, _ = preflight()
             result = {"repository": repository, "tag": tag, **binding, "preflight_verified": True}
         else:
-            result = publish(args.directory, args.output)
+            result = publish(args.directory, args.output, args.windows_checksums_sha256)
     except (ValueError, OSError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"publish: {error}\n")
     print(json.dumps(result, sort_keys=True))

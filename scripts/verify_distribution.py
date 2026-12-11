@@ -95,6 +95,8 @@ def verify_distribution(directory, output):
     package.require((output / "PROVENANCE.json").read_bytes()
                     == (directory / "PROVENANCE.json").read_bytes(), "Archived inventory differs")
     package.verify(output, output / "PROVENANCE.json")
+    package.require("windows_signing" in package.build_provenance(output),
+                    "Windows signature binding is required")
     bundle = output / package.layout()["bundle"]
     native(["codesign", "--verify", "--strict", str(bundle)])
     native(["codesign", "--verify", "--strict", str(output / package.layout()["mac"])])

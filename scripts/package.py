@@ -590,6 +590,68 @@ def validate_pe(path):
     return imports
 
 
+def pe_signature_fields(data):
+    pe_imports(data)
+    pe = struct.unpack_from("<I", data, 60)[0]
+    optional = pe + 24
+    require(struct.unpack_from("<I", data, optional + 108)[0] > 4,
+            "PE certificate directory is missing")
+    return optional + 64, optional + 112 + 8 * 4
+
+
+def windows_signature_binding(unsigned, signed):
+    checksum, security = pe_signature_fields(unsigned)
+    require(struct.unpack_from("<II", unsigned, security) == (0, 0),
+            "Windows input must be unsigned")
+    binding = {"unsigned_size": len(unsigned),
+               "unsigned_checksum": unsigned[checksum:checksum + 4].hex(),
+               "signed_sha256": hashlib.sha256(signed).hexdigest()}
+    verify_windows_signature_binding(signed, binding, hashlib.sha256(unsigned).hexdigest())
+    return binding
+
+
+def verify_windows_signature_binding(signed, binding, expected_unsigned):
+    require(isinstance(binding, dict)
+            and set(binding) == {"unsigned_size", "unsigned_checksum", "signed_sha256"}
+            and type(binding["unsigned_size"]) is int and binding["unsigned_size"] > 0
+            and isinstance(binding["unsigned_checksum"], str)
+            and re.fullmatch(r"[0-9a-f]{8}", binding["unsigned_checksum"])
+            and isinstance(binding["signed_sha256"], str)
+            and re.fullmatch(r"[0-9a-f]{64}", binding["signed_sha256"]),
+            "Invalid Windows signature binding")
+    require(hashlib.sha256(signed).hexdigest() == binding["signed_sha256"],
+            "Signed Windows SHA-256 mismatch")
+    checksum, security = pe_signature_fields(signed)
+    start, length = struct.unpack_from("<II", signed, security)
+    size = binding["unsigned_size"]
+    require(size >= security + 8 and size <= start and start % 8 == 0
+            and start - size < 8 and signed[size:start] == bytes(start - size)
+            and length >= 8 and start + length == len(signed),
+            "Invalid appended Windows certificate table")
+    unsigned = bytearray(signed[:size])
+    unsigned[checksum:checksum + 4] = bytes.fromhex(binding["unsigned_checksum"])
+    unsigned[security:security + 8] = bytes(8)
+    require(hashlib.sha256(unsigned).hexdigest() == expected_unsigned,
+            "Signed Windows binary differs from tested input")
+
+
+def verify_windows_input(inputs):
+    expected, p = snapshot(), layout()
+    files = files_in(inputs)
+    exact_files(files, {"manifest.json"} | {f"payload/{name}" for name in layouts()["windows-x64"]},
+                "Windows input")
+    exact_directories(inputs, files)
+    data = read_json(inputs / "manifest.json")
+    validate_input(data, expected, "windows-x64")
+    verify_hashes(inputs / "payload", data["files"])
+    source_resources(files_in(inputs / "payload"))
+    binary = inputs / "payload" / p["win"]
+    validate_pe(binary)
+    _, security = pe_signature_fields(binary.read_bytes())
+    require(struct.unpack_from("<II", binary.read_bytes(), security) == (0, 0),
+            "Windows input must be unsigned")
+
+
 def validate_macos(path):
     require(sys.platform == "darwin", "Mach-O validation requires native Apple tooling")
     architectures = run(["lipo", "-archs", str(path)]).decode().split()
@@ -686,7 +748,7 @@ def source_resources(paths):
                 f"Resource {name} differs from clean source")
 
 
-def assemble(inputs, output):
+def assemble(inputs, output, signed_windows=None):
     expected, p, all_layouts = snapshot(), layout(), layouts()
     input_files = files_in(inputs)
     exact_files(input_files, {f"{p}/manifest.json" for p in ("macos", "windows")}
@@ -707,6 +769,10 @@ def assemble(inputs, output):
     license_bytes = run(["git", "show", f'{expected["source_commit"]}:LICENSE'])
     sdk_license = run(["git", "-C", config()["sdk_dir"], "show", f'{expected["sdk_commit"]}:LICENSE.md'])
     build = {"schema": 1, **expected, "hashes": "pre-sign", "inputs": manifests}
+    if signed_windows is not None:
+        no_symlink_path(signed_windows)
+        build["windows_signing"] = windows_signature_binding(
+            (win_payload / p["win"]).read_bytes(), signed_windows.read_bytes())
     notices = committed_notices(expected["source_commit"]) if dependency_profile() else {}
     record = third_party_record(build) if dependency_profile() else None
     fresh_directory(output)
@@ -714,7 +780,8 @@ def assemble(inputs, output):
     shutil.copytree(mac_payload, payload)
     (payload / p["mac"]).chmod(0o755)
     (payload / p["win"]).parent.mkdir(parents=True)
-    shutil.copy2(win_payload / p["win"], payload / p["win"])
+    shutil.copy2(signed_windows if signed_windows is not None else win_payload / p["win"],
+                 payload / p["win"])
     (payload / "LICENSE").write_bytes(license_bytes)
     (payload / "SDK-LICENSE.md").write_bytes(sdk_license)
     if record is not None:
@@ -729,7 +796,9 @@ def build_provenance(payload):
     expected = snapshot()
     build = read_json(payload / "BUILD-PROVENANCE.json")
     validate_metadata(build, expected)
-    require(set(build) == {"schema", *BINDING, "hashes", "inputs"} and build["hashes"] == "pre-sign",
+    require(set(build) in ({"schema", *BINDING, "hashes", "inputs"},
+                           {"schema", *BINDING, "hashes", "inputs", "windows_signing"})
+            and build["hashes"] == "pre-sign",
             "Invalid build provenance")
     require(isinstance(build["inputs"], dict) and set(build["inputs"]) == {"macos", "windows"},
             "Missing build inputs")
@@ -778,9 +847,13 @@ def validate_payload_content(payload, build):
         require((payload / THIRD_PARTY_RECORD).read_bytes() == third_party_record(build),
                 f"{THIRD_PARTY_RECORD} differs from source and build provenance")
     current = hashes(payload)
+    if "windows_signing" in build:
+        verify_windows_signature_binding((payload / p["win"]).read_bytes(),
+                                         build["windows_signing"],
+                                         build["inputs"]["windows"]["files"][p["win"]])
     for platform in ("macos", "windows"):
         for key, digest in build["inputs"][platform]["files"].items():
-            if key != p["mac"]:
+            if key != p["mac"] and not (key == p["win"] and "windows_signing" in build):
                 require(current[key] == digest, f"Pre-sign input differs: {key}")
 
 
@@ -823,6 +896,9 @@ def main(argv=None):
     command = commands.add_parser("assemble")
     command.add_argument("--inputs", type=Path, required=True)
     command.add_argument("--output", type=Path, required=True)
+    command.add_argument("--signed-windows", type=Path)
+    command = commands.add_parser("verify-windows-input")
+    command.add_argument("--inputs", type=Path, required=True)
     command = commands.add_parser("inventory")
     command.add_argument("--payload", type=Path, required=True)
     command.add_argument("--output", type=Path, required=True)
@@ -840,7 +916,7 @@ def main(argv=None):
         elif action == "vcpkg-baseline":
             vcpkg_baseline()
         else:
-            globals()[action](**args)
+            globals()[action.replace("-", "_")](**args)
     except (ValueError, OSError, subprocess.CalledProcessError, UnicodeError) as error:
         parser.exit(1, f"package: {error}\n")
 

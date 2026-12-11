@@ -61,6 +61,17 @@ def make_pe(imports=("KERNEL32.dll",), delay=(), machine=0x8664, magic=0x20B):
     return bytes(pe)
 
 
+def make_signed_pe(unsigned):
+    signed = bytearray(unsigned)
+    padding = (-len(signed)) % 8
+    signed += bytes(padding)
+    start = len(signed)
+    signed += struct.pack("<IHH", 8, 0x200, 2)
+    _, security = package.pe_signature_fields(unsigned)
+    struct.pack_into("<II", signed, security, start, 8)
+    return bytes(signed)
+
+
 def create_source(root, settings=CONFIG):
     (root / ".github").mkdir()
     package.write_json(root / ".github/plugin-pipeline.json", settings)
@@ -131,8 +142,15 @@ class Fixture(unittest.TestCase):
         package.assemble(self.inputs, self.output)
         return self.output / "payload"
 
-    def signed_payload(self):
-        payload = self.assemble()
+    def assemble_windows_signed(self):
+        source = self.inputs / "windows/payload" / package.layout()["win"]
+        signed = self.root / "signed.4DX"
+        signed.write_bytes(make_signed_pe(source.read_bytes()))
+        package.assemble(self.inputs, self.output, signed_windows=signed)
+        return self.output / "payload"
+
+    def signed_payload(self, windows=False):
+        payload = self.assemble_windows_signed() if windows else self.assemble()
         paths = package.layout()
         binary = payload / paths["mac"]
         binary.write_bytes(binary.read_bytes() + b"signed")
@@ -144,6 +162,43 @@ class Fixture(unittest.TestCase):
 
 
 class PackageTests(Fixture):
+    def test_windows_signature_binds_exact_tested_binary(self):
+        package.verify_windows_input(self.inputs / "windows")
+        payload = self.assemble_windows_signed()
+        package.inventory(payload, payload / "PROVENANCE.json", None)
+        package.verify(payload, payload / "PROVENANCE.json")
+        signed = payload / package.layout()["win"]
+        original = signed.read_bytes()
+        data = bytearray(original)
+        data[-1] ^= 1
+        signed.write_bytes(data)
+        with self.assertRaisesRegex(package.PackageError, "Signed Windows SHA-256"):
+            package.validate_payload_content(payload, package.build_provenance(payload))
+        signed.write_bytes(original)
+        build = package.build_provenance(payload)
+        data = bytearray(original)
+        data[100] ^= 1
+        build["windows_signing"]["signed_sha256"] = hashlib.sha256(data).hexdigest()
+        signed.write_bytes(data)
+        with self.assertRaisesRegex(package.PackageError, "differs from tested input"):
+            package.validate_payload_content(payload, build)
+
+    def test_windows_binding_rejects_unsigned_and_malformed_certificate(self):
+        unsigned = make_pe()
+        signed = make_signed_pe(unsigned)
+        with self.assertRaisesRegex(package.PackageError, "certificate table"):
+            package.windows_signature_binding(unsigned, unsigned)
+        with self.assertRaisesRegex(package.PackageError, "unsigned"):
+            package.windows_signature_binding(signed, signed)
+        with self.assertRaisesRegex(package.PackageError, "certificate table"):
+            package.windows_signature_binding(unsigned, signed + b"extra")
+
+    def test_windows_input_rejects_tampering_before_signing(self):
+        source = self.inputs / "windows/payload" / package.layout()["win"]
+        source.write_bytes(source.read_bytes() + b"changed")
+        with self.assertRaisesRegex(package.PackageError, "SHA-256"):
+            package.verify_windows_input(self.inputs / "windows")
+
     def test_signed_roundtrip(self):
         payload = self.signed_payload()
         package.verify(payload, payload / "PROVENANCE.json")
@@ -837,7 +892,7 @@ class DistributionTests(Fixture):
     def setUp(self):
         super().setUp()
         import release_checks
-        self.payload = self.signed_payload()
+        self.payload = self.signed_payload(windows=True)
         self.distribution = self.root / "distribution"
         self.distribution.mkdir()
         self.zip = self.distribution / "get-icon-1.2.3.zip"
@@ -861,6 +916,11 @@ class DistributionTests(Fixture):
         self.assertTrue(any(args[:3] == ["xcrun", "stapler", "validate"] for args in commands))
         self.assertTrue(any(args[0] == "spctl" for args in commands))
         self.assertEqual(sum(args[:3] == ["codesign", "--verify", "--strict"] for args in commands), 3)
+
+    def test_windows_distribution_preserves_bound_binary(self):
+        import verify_windows_distribution
+        path = verify_windows_distribution.verify_windows_distribution(self.distribution, self.extract)
+        self.assertEqual(path.read_bytes(), (self.payload / package.layout()["win"]).read_bytes())
 
     def test_checksum_mutation_prevents_extraction(self):
         self.zip.write_bytes(self.zip.read_bytes() + b"changed")
