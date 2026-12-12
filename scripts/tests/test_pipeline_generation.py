@@ -307,6 +307,26 @@ class PipelineGenerationTests(unittest.TestCase):
                          {"canonical-checks.yml"})
         self.assertFalse(list((ROOT / ".github/workflows").glob("*.yaml")))
 
+    def test_windows_4dx_probe_is_bounded_and_reports_progress(self):
+        workflow = yaml.load(
+            (ROOT / ".github/workflows/canonical-checks.yml").read_text(),
+            Loader=yaml.BaseLoader,
+        )
+        self.assertEqual(workflow["jobs"]["windows-4dx"]["timeout-minutes"], "10")
+
+        script = (ROOT / "scripts/tests/test_windows_4dx_signing.ps1").read_text()
+        self.assertNotRegex(script, r"Get-ChildItem[^\r\n]*signtool\.exe[^\r\n]*-Recurse")
+        self.assertIn("Join-Path $_.FullName 'x64\\signtool.exe'", script)
+        for marker in (
+            "Creating temporary test certificate",
+            "Building synthetic PE fixture with CMake",
+            "Locating SignTool in installed Windows SDK versions",
+            "Signing synthetic .4DX with SignTool",
+            "Verifying signed synthetic .4DX with SignTool and Authenticode",
+            "Checking PE byte binding and tamper rejection",
+        ):
+            self.assertIn(marker, script)
+
     def test_deterministic_idempotent_and_check(self):
         first = generator.generate(self.config, self.output, root=self.fixture)
         second = generator.generate(self.config, self.output, root=self.fixture)

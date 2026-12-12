@@ -12,6 +12,7 @@ permissions:
 jobs:
   windows-4dx:
     runs-on: windows-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - name: Probe 4DX PE signing with a temporary test certificate
