@@ -217,16 +217,20 @@ the publisher, which checks that same checksum file before creating a draft;
 the existing draft download and checksum verification binds the published files
 to the Windows-accepted bytes. This does not claim Windows 4D host qualification.
 
-**Not enrolled:** central policy and the current federated identity authorize
-only Shadow, not generated plugins. A plugin requires explicit enrollment of
-its immutable repository/owner IDs, exact release workflow ref and exact
-`<product>.4DX` path, plus an approved fleet federation design and compatible
-publisher authority. The pinned service currently accepts only manual dispatch
-on `refs/heads/main`; a plugin using another configured release branch cannot
-sign until the central contract changes. No per-plugin Azure variables or
-signing secrets configure this central service. Keep the existing protected
-environment and Apple secrets for macOS signing. Repository discovery or a
-name pattern is not authorization, and OIDC must never be granted to PR builds.
+**Not enrolled:** at
+[policy revision `ca9650a`](https://github.com/miyako/4d-windows-signing/blob/ca9650abd3b1dfe5c460c16993244d25f3c29ab6/policy/signing-policy.json),
+the central allowlist includes Shadow and `4d-pdf-printer`, but no generated
+plugins. Policy is mutable; check it again before enrolling a plugin. A plugin
+requires explicit enrollment of its immutable repository/owner IDs, exact
+release workflow ref and exact `<product>.4DX` path, plus an approved fleet
+federation design and compatible publisher authority. A policy entry alone does
+not prove federation or publisher authority. The pinned service currently
+accepts only manual dispatch on `refs/heads/main`; a plugin using another
+configured release branch cannot sign until the central contract changes. No
+per-plugin Azure variables or signing secrets configure this central service.
+Keep the existing protected environment and Apple secrets for macOS signing.
+Repository discovery or a name pattern is not authorization, and OIDC must never
+be granted to PR builds.
 
 The central policy owns the signing identity; the caller independently pins
 the current profile EKU and signing root for final verification. A reviewed
@@ -248,10 +252,12 @@ extension with Artifact Signing must be proven on the actual Windows runner and
 in a 4D host. The canonical checks include a Windows-only probe using a locally
 generated, temporarily trusted test certificate: it signs and verifies a PE
 named `.4DX`, checks the caller's PE byte binding and rejects tampering. It does
-not exercise the central service, a public signing certificate, timestamping,
-or the 4D host. The offline fixtures alone exercise only byte binding and
-workflow structure. Do not publish until service-backed and host validation
-succeeds.
+so on a GitHub-hosted Windows runner
+([successful run](https://github.com/miyako/4d-plugin-template/actions/runs/48974457441/job/150634425129));
+the job also removes and verifies removal of the temporary trust. It does not
+exercise the central service, a public signing certificate, timestamping, or
+the 4D host. The offline fixtures alone exercise only byte binding and workflow
+structure. Do not publish until service-backed and host validation succeeds.
 
 Preserve strict bundle/Mach-O/DMG verification and signature metadata checks.
 Require explicit Accepted notarization for ZIP and separately signed DMG;
