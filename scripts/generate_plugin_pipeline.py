@@ -26,6 +26,8 @@ HELPER_FILES = {
     "scripts/release_checks.py": "scripts/release_checks.py",
     "scripts/sign-package.sh": "scripts/sign-package.sh",
     "scripts/verify_distribution.py": "scripts/verify_distribution.py",
+    "scripts/verify_windows_distribution.py": "scripts/verify_windows_distribution.py",
+    "scripts/verify-windows-signature.ps1": "scripts/verify-windows-signature.ps1",
     "scripts/publish_release.py": "scripts/publish_release.py",
     "scripts/verify_release.py": "scripts/verify_release.py",
     "scripts/check_pipeline.py": "scripts/check_pipeline.py",
@@ -355,7 +357,7 @@ def render(config, root=ROOT):
     ignored = [
         f"/{config['build_dir']}/", f"/{values['TEST_ROOT']}/Plugins/",
         "/.local-tools/", "/.package-inputs/", "/.package-validation/",
-        "/.release-package/", "/.signed-distribution/", "/.signed-extracted/",
+        "/.release-package/", "/.signed-distribution/", "/.signed-extracted/", "/.central-signing/",
         "/.publish-extracted/", "/.draft-upload-check/", "/.draft-extracted/",
         "/.release-notes", "__pycache__/",
     ]

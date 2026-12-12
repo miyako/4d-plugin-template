@@ -129,7 +129,7 @@ else:
 class SignPackageTests(Fixture):
     def setUp(self):
         super().setUp()
-        self.payload = self.assemble()
+        self.payload = self.assemble_windows_signed()
         self.scripts = self.root / "scripts"
         self.scripts.mkdir()
         original = Path(package.__file__).parent
@@ -168,6 +168,16 @@ class SignPackageTests(Fixture):
         result = self.execute()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assert_cleaned()
+
+    def test_rejects_missing_windows_signature_binding(self):
+        provenance = self.payload / "BUILD-PROVENANCE.json"
+        data = json.loads(provenance.read_text())
+        del data["windows_signing"]
+        package.write_json(provenance, data)
+        result = self.execute()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Windows signature binding is required", result.stderr)
+        self.assertFalse(self.distribution.exists())
 
     def test_success_restores_registration_and_final_checksums(self):
         result = self.execute()

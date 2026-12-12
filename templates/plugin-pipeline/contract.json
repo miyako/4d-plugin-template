@@ -15,7 +15,7 @@
     "copyleft": "GPL-/LGPL- ids require exact copyleft_acknowledged; AGPL is rejected"
   },
   "replacement_modes": ["--update-managed", "--replace-managed", "--replace-legacy-workflows"],
-  "publication_helper": "python3 scripts/publish_release.py --directory .signed-distribution --output .publish-extracted",
+  "publication_helper": "python3 scripts/publish_release.py --directory .signed-distribution --output .publish-extracted --windows-checksums-sha256 \"$WINDOWS_CHECKSUMS_SHA256\"",
   "handoff_helper": "scripts/verify_release.py",
   "handoff_output_location": "configured build_dir",
   "pipeline_license": "scripts/PIPELINE-LICENSE.txt",
@@ -40,7 +40,7 @@
     "release.yml": {
       "name": "Build",
       "events": ["workflow_dispatch"],
-      "jobs": {"authorize": [], "build": ["authorize"], "sign-package": ["build"], "publish": ["sign-package"]},
+      "jobs": {"authorize": [], "build": ["authorize"], "prepare-windows": ["build"], "sign-windows": ["prepare-windows"], "sign-package": ["build", "prepare-windows", "sign-windows"], "verify-windows": ["sign-package"], "publish": ["sign-package", "verify-windows"]},
       "permissions": {"contents": "read"}
     }
   },
@@ -48,7 +48,7 @@
   "artifact_scope": "same-run",
   "release_tag": "vVERSION",
   "release_inputs": [],
-  "signing_credentials_job": "sign-package",
+  "signing_credentials_jobs": ["sign-windows", "sign-package"],
   "production_verifier": "scripts/verify_distribution.py --directory --output",
   "tool4d_inputs": ["project", "startup_method"],
   "tool4d_success": "exact PASS line and zero exit status"

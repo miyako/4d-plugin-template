@@ -47,7 +47,8 @@ overwritten and no tags are moved.
 
 Normal builds have read-only contents permission and no signing secrets.
 Signing runs in the configured release environment; within the release workflow,
-only publication receives write permission. The separate bump workflow needs
+only publication receives contents write permission, and only the Windows
+signing job receives OIDC token permission. The separate bump workflow needs
 write permission to commit `VERSION`. Configure default-branch deployment
 restrictions and reviewers as appropriate. Credentials are not authorization
 to publish.
@@ -159,8 +160,9 @@ startup method, optional real native tests, deployment target, release branch
 and signing environment. Values are validated before rendering; arbitrary shell
 commands and GitHub expressions are not configuration.
 
-The supported baseline is universal macOS plus Windows x64, Developer ID signed
-and notarized macOS, and explicitly unsigned Windows, with `dependencies: []`.
+The generated release profile targets universal macOS plus Windows x64,
+Developer ID signed and notarized macOS, and Artifact Signing Authenticode
+signed and timestamped Windows, with `dependencies: []`.
 The only other dependency profile is the
 [static third-party profile](#static-third-party-dependency-profile).
 Unsupported platforms, signing policies or dependency profiles fail closed.
@@ -193,6 +195,63 @@ before use, restores that list and deletes temporary certificate/keychain files
 on exit/signals. Cleanup failures are errors. It requires a unique Developer ID
 Application identity for the configured team, secure timestamp and hardened
 runtime; there is no ad-hoc production fallback.
+
+### Windows Artifact Signing
+
+The explicit release dispatch first tests unsigned inputs on both platforms.
+A Windows job without OIDC validates the staged input and uploads only the
+4DX as `windows-unsigned-<run-id>-<attempt>`. It passes that upload's artifact
+ID and digest to the pinned
+[`miyako/4d-windows-signing` reusable workflow](https://github.com/miyako/4d-windows-signing/blob/64b109de5473650452815bffe045dc2006abfaf4/.github/workflows/sign-windows.yml).
+The central service checks its own policy before using OIDC; no plugin source
+or scripts execute inside its signing job. The caller validates the returned
+evidence, source/run/artifact identity, profile and byte hashes. Assembly
+accepts the signed 4DX only if
+removing its appended certificate table and restoring the original PE checksum
+and certificate directory reconstructs the tested input byte for byte. It
+records both the pre-sign input hash and signed hash. The 4DX is inserted before
+macOS bundle signing; both the ZIP and DMG retain the same combined bundle.
+The final ZIP is extracted on Windows and the 4DX signature is verified before
+publication. The Windows job passes the hash of the accepted `SHA256SUMS` to
+the publisher, which checks that same checksum file before creating a draft;
+the existing draft download and checksum verification binds the published files
+to the Windows-accepted bytes. This does not claim Windows 4D host qualification.
+
+**Not enrolled:** central policy and the current federated identity authorize
+only Shadow, not generated plugins. A plugin requires explicit enrollment of
+its immutable repository/owner IDs, exact release workflow ref and exact
+`<product>.4DX` path, plus an approved fleet federation design and compatible
+publisher authority. The pinned service currently accepts only manual dispatch
+on `refs/heads/main`; a plugin using another configured release branch cannot
+sign until the central contract changes. No per-plugin Azure variables or
+signing secrets configure this central service. Keep the existing protected
+environment and Apple secrets for macOS signing. Repository discovery or a
+name pattern is not authorization, and OIDC must never be granted to PR builds.
+
+The central policy owns the signing identity; the caller independently pins
+the current profile EKU and signing root for final verification. A reviewed
+central profile or service pin change requires a coordinated template update.
+The output binds the artifact supplied by the caller; it is not an independent
+attestation that caller build scripts are benign.
+
+The Windows verifier requires a valid Authenticode signature, an RFC3161
+timestamp, the expected profile and code-signing EKUs, and a chain rooted in
+Microsoft Identity Verification Root Certificate Authority 2020. It is a
+release-time check of the current short-lived signer certificate, not a
+replacement for later timestamp-aware verification. Artifact Signing uses
+three-day certificates, making the SHA-256 RFC3161 timestamp mandatory.
+Missing service configuration, validation, signing or verification fails the
+release; there is no unsigned fallback.
+
+**Qualification required:** signing and verifying a 4DX with its nonstandard
+extension with Artifact Signing must be proven on the actual Windows runner and
+in a 4D host. The canonical checks include a Windows-only probe using a locally
+generated, temporarily trusted test certificate: it signs and verifies a PE
+named `.4DX`, checks the caller's PE byte binding and rejects tampering. It does
+not exercise the central service, a public signing certificate, timestamping,
+or the 4D host. The offline fixtures alone exercise only byte binding and
+workflow structure. Do not publish until service-backed and host validation
+succeeds.
 
 Preserve strict bundle/Mach-O/DMG verification and signature metadata checks.
 Require explicit Accepted notarization for ZIP and separately signed DMG;
@@ -391,7 +450,7 @@ build target or minimum deployment setting is not runtime qualification.
 | Live-backend host acceptance | Actual typed host calls, backend semantics and lifecycle paths explicitly asserted | Other runtimes, backends, termination modes or preemptive safety |
 | Architecture/platform execution | Named binary executed on the named OS/host | Windows compilation is not Windows host qualification; Rosetta native tests are not Intel-host or x86_64 4D acceptance |
 | Packaged-host smoke | Extracted package loads and its exercised host tests pass | Live integration if smoke is offline; production signing if seal is ad-hoc |
-| Production acceptance | Verified Developer ID/runtime/timestamp, Accepted ZIP/DMG notarization, stapling/Gatekeeper and final bytes | Windows Authenticode or every end-user installation |
+| Production acceptance | Verified Developer ID/runtime/timestamp, Accepted ZIP/DMG notarization, stapling/Gatekeeper, Windows Authenticode and final bytes | Every end-user installation or live Windows 4D host behavior |
 
 For CAS, typed BLOB preservation/clearing, worker ownership/termination or similar
 claims, name the actual relevant host assertions; native-only evidence is not a

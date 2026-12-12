@@ -2,6 +2,7 @@
 
 from pathlib import Path
 import os
+import hashlib
 import subprocess
 import sys
 import tempfile
@@ -69,7 +70,13 @@ class PublicationTests(unittest.TestCase):
         return b""
 
     def run_publish(self):
-        return publish.publish(self.directory, self.root / ".publish-extracted")
+        digest = hashlib.sha256((self.directory / "SHA256SUMS").read_bytes()).hexdigest()
+        return publish.publish(self.directory, self.root / ".publish-extracted", digest)
+
+    def test_windows_acceptance_must_match_before_mutations(self):
+        with self.assertRaisesRegex(ValueError, "Windows acceptance"):
+            publish.publish(self.directory, self.root / ".publish-extracted", "0" * 64)
+        self.assertEqual(self.mutations, [])
 
     def test_success_verifies_both_trust_boundaries_before_publishing(self):
         self.assertTrue(self.run_publish()["published"])

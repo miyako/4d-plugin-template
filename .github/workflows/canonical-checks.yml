@@ -10,6 +10,13 @@ permissions:
   contents: read
 
 jobs:
+  windows-4dx:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Probe 4DX PE signing with a temporary test certificate
+        shell: pwsh
+        run: ./scripts/tests/test_windows_4dx_signing.ps1
   checks:
     runs-on: macos-latest
     steps:
@@ -24,8 +31,8 @@ jobs:
         run: python3 -m unittest discover -s scripts/tests -p 'test_*.py' -v
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.23'
-      - run: go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.7
+          go-version: '1.25'
+      - run: go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
       - name: Render, verify ownership, and lint generated workflows
         run: |
           set -euo pipefail

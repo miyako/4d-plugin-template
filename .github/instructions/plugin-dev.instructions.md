@@ -1060,13 +1060,16 @@ selector, and a validated `VERSION` commit without a tag.
 [`release.yml.in`](../../templates/plugin-pipeline/release.yml.in) defines
 **Build**: explicit release dispatch from the default branch, no
 inputs, read-only source/version/release/tag preflight before native work,
-same-revision reusable tests, signing/notarization, final package
+same-revision reusable tests, Windows Artifact Signing before macOS bundle
+signing/notarization, final package
 acceptance, and verified draft publication. It creates `vVERSION` only at
 publication. No PAT or tag-event chaining is required.
 
 Generate both workflows through the canonical generator; do not duplicate their
 implementation in project guidance. Credential setup below is separate from
-release authorization.
+release authorization. Plugin repositories are not yet enrolled in the central
+Windows signer; see the [signing prerequisites and qualification gate](../../docs/plugin-pipeline.md#windows-artifact-signing).
+The Apple helper does not configure Azure.
 
 ### Required GitHub Secrets for Release
 
