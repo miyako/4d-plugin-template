@@ -12,8 +12,12 @@ permissions:
 jobs:
   windows-4dx:
     runs-on: windows-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+      - name: Check bounded certificate command behavior
+        shell: pwsh
+        run: ./scripts/tests/test_windows_4dx_probe_helpers.ps1
       - name: Probe 4DX PE signing with a temporary test certificate
         shell: pwsh
         run: ./scripts/tests/test_windows_4dx_signing.ps1
