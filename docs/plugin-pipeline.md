@@ -244,10 +244,14 @@ Missing service configuration, validation, signing or verification fails the
 release; there is no unsigned fallback.
 
 **Qualification required:** signing and verifying a 4DX with its nonstandard
-extension must be proven on the actual Windows runner and in a 4D host. The
-offline fixtures exercise byte binding and workflow structure only; they do not
-establish that SignTool, Artifact Signing or 4D accepts that extension. Do not
-publish until that service-backed and host validation succeeds.
+extension with Artifact Signing must be proven on the actual Windows runner and
+in a 4D host. The canonical checks include a Windows-only probe using a locally
+generated, temporarily trusted test certificate: it signs and verifies a PE
+named `.4DX`, checks the caller's PE byte binding and rejects tampering. It does
+not exercise the central service, a public signing certificate, timestamping,
+or the 4D host. The offline fixtures alone exercise only byte binding and
+workflow structure. Do not publish until service-backed and host validation
+succeeds.
 
 Preserve strict bundle/Mach-O/DMG verification and signature metadata checks.
 Require explicit Accepted notarization for ZIP and separately signed DMG;

@@ -10,6 +10,13 @@ permissions:
   contents: read
 
 jobs:
+  windows-4dx:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Probe 4DX PE signing with a temporary test certificate
+        shell: pwsh
+        run: ./scripts/tests/test_windows_4dx_signing.ps1
   checks:
     runs-on: macos-latest
     steps:
