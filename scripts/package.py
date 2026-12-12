@@ -20,6 +20,10 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 BINDING = ("source_commit", "sdk_commit", "version")
 SEMVER = re.compile(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)")
+CENTRAL_WORKFLOW = ("miyako/4d-windows-signing/.github/workflows/sign-windows.yml@"
+                    "64b109de5473650452815bffe045dc2006abfaf4")
+CENTRAL_PROFILE_EKU = "1.3.6.1.4.1.311.97.463203905.194164305.189419576.777365369"
+CENTRAL_ROOT = "5367f20c7ade0e2bca790915056d086b720c33c1fa2a2661acf787e3292e1270"
 
 
 class PackageError(ValueError):
@@ -652,6 +656,64 @@ def verify_windows_input(inputs):
             "Windows input must be unsigned")
 
 
+def verify_central_output(inputs, signed):
+    verify_windows_input(inputs)
+    name = config()["product"] + ".4DX"
+    actual = files_in(signed)
+    exact_files(actual, {"evidence.json", f"original/{name}", f"signed/{name}"},
+                "Central signing output")
+    exact_directories(signed, actual)
+    evidence = read_json(signed / "evidence.json")
+    require(isinstance(evidence, dict) and evidence.get("schema_version") == 1
+            and isinstance(evidence.get("source"), dict), "Invalid central signing evidence")
+    source = evidence["source"]
+    digest = os.environ.get("UNSIGNED_ARTIFACT_DIGEST", "")
+    digest_match = re.fullmatch(r"(?:sha256:)?([0-9a-fA-F]{64})", digest)
+    artifact_id = os.environ.get("UNSIGNED_ARTIFACT_ID", "")
+    require(digest_match and re.fullmatch(r"[1-9][0-9]*", artifact_id),
+            "Missing unsigned artifact identity")
+    expected = {
+        "repository": os.environ.get("GITHUB_REPOSITORY"),
+        "repository_id": os.environ.get("GITHUB_REPOSITORY_ID"),
+        "owner_id": os.environ.get("GITHUB_REPOSITORY_OWNER_ID"),
+        "workflow_ref": os.environ.get("GITHUB_WORKFLOW_REF"),
+        "service_workflow_ref": CENTRAL_WORKFLOW,
+        "ref": os.environ.get("GITHUB_REF"),
+        "event": "workflow_dispatch",
+        "commit": snapshot()["source_commit"],
+        "run_id": os.environ.get("GITHUB_RUN_ID"),
+        "run_attempt": os.environ.get("GITHUB_RUN_ATTEMPT"),
+        "artifact_id": artifact_id,
+        "artifact_sha256": digest_match.group(1).lower(),
+        "policy_ref": "miyako/4d-windows-signing@refs/heads/main",
+    }
+    require(all(isinstance(value, str) and value and source.get(key) == value
+                for key, value in expected.items())
+            and os.environ.get("GITHUB_EVENT_NAME") == "workflow_dispatch"
+            and isinstance(source.get("policy_sha"), str)
+            and re.fullmatch(r"[0-9a-f]{40}", source["policy_sha"]),
+            "Central signing evidence does not match this run")
+    files = evidence.get("files")
+    require(isinstance(files, list) and len(files) == 1 and isinstance(files[0], dict)
+            and files[0].get("path") == name, "Invalid central signing file evidence")
+    item = files[0]
+    original = actual[f"original/{name}"].read_bytes()
+    result = actual[f"signed/{name}"].read_bytes()
+    staged = (inputs / "payload" / layout()["win"]).read_bytes()
+    require(original == staged
+            and item.get("original_sha256") == hashlib.sha256(original).hexdigest()
+            and item.get("signed_sha256") == hashlib.sha256(result).hexdigest(),
+            "Central signing file hashes do not match tested input")
+    signature = item.get("signature")
+    require(isinstance(signature, dict) and signature.get("valid") is True
+            and signature.get("timestamped") is True
+            and signature.get("profile_eku") == CENTRAL_PROFILE_EKU
+            and signature.get("signer_root_sha256") == CENTRAL_ROOT
+            and signature.get("timestamp_root_sha256") == CENTRAL_ROOT,
+            "Central signature evidence does not match the approved profile")
+    windows_signature_binding(original, result)
+
+
 def validate_macos(path):
     require(sys.platform == "darwin", "Mach-O validation requires native Apple tooling")
     architectures = run(["lipo", "-archs", str(path)]).decode().split()
@@ -899,6 +961,9 @@ def main(argv=None):
     command.add_argument("--signed-windows", type=Path)
     command = commands.add_parser("verify-windows-input")
     command.add_argument("--inputs", type=Path, required=True)
+    command = commands.add_parser("verify-central-output")
+    command.add_argument("--inputs", type=Path, required=True)
+    command.add_argument("--signed", type=Path, required=True)
     command = commands.add_parser("inventory")
     command.add_argument("--payload", type=Path, required=True)
     command.add_argument("--output", type=Path, required=True)

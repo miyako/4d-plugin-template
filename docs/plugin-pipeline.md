@@ -199,8 +199,14 @@ runtime; there is no ad-hoc production fallback.
 ### Windows Artifact Signing
 
 The explicit release dispatch first tests unsigned inputs on both platforms.
-A protected Windows job validates the staged input before signing exactly its
-4DX with Microsoft Artifact Signing. Assembly accepts the signed 4DX only if
+A Windows job without OIDC validates the staged input and uploads only the
+4DX as `windows-unsigned-<run-id>-<attempt>`. It passes that upload's artifact
+ID and digest to the pinned
+[`miyako/4d-windows-signing` reusable workflow](https://github.com/miyako/4d-windows-signing/blob/64b109de5473650452815bffe045dc2006abfaf4/.github/workflows/sign-windows.yml).
+The central service checks its own policy before using OIDC; no plugin source
+or scripts execute inside its signing job. The caller validates the returned
+evidence, source/run/artifact identity, profile and byte hashes. Assembly
+accepts the signed 4DX only if
 removing its appended certificate table and restoring the original PE checksum
 and certificate directory reconstructs the tested input byte for byte. It
 records both the pre-sign input hash and signed hash. The 4DX is inserted before
@@ -211,17 +217,22 @@ the publisher, which checks that same checksum file before creating a draft;
 the existing draft download and checksum verification binds the published files
 to the Windows-accepted bytes. This does not claim Windows 4D host qualification.
 
-The configured release environment must supply `AZURE_CLIENT_ID`,
-`AZURE_TENANT_ID`, `AZURE_SUBSCRIPTION_ID`, `ARTIFACT_SIGNING_ENDPOINT`,
-`ARTIFACT_SIGNING_ACCOUNT`, `ARTIFACT_SIGNING_PROFILE`, and
-`ARTIFACT_SIGNING_PROFILE_EKU` as GitHub Actions variables. The last value is the
-specific Public Trust profile EKU, not the general public-trust EKU or a
-short-lived certificate thumbprint. A matching Entra federated identity and
-profile-scoped Artifact Signing Certificate Profile Signer role are required;
-setting variables alone does not grant access. The protected environment,
-default-branch restrictions and federation subject must be configured
-deliberately for each permitted caller. Do not treat a repository-name pattern
-as authorization or add signing permissions to pull request workflows.
+**Not enrolled:** central policy and the current federated identity authorize
+only Shadow, not generated plugins. A plugin requires explicit enrollment of
+its immutable repository/owner IDs, exact release workflow ref and exact
+`<product>.4DX` path, plus an approved fleet federation design and compatible
+publisher authority. The pinned service currently accepts only manual dispatch
+on `refs/heads/main`; a plugin using another configured release branch cannot
+sign until the central contract changes. No per-plugin Azure variables or
+signing secrets configure this central service. Keep the existing protected
+environment and Apple secrets for macOS signing. Repository discovery or a
+name pattern is not authorization, and OIDC must never be granted to PR builds.
+
+The central policy owns the signing identity; the caller independently pins
+the current profile EKU and signing root for final verification. A reviewed
+central profile or service pin change requires a coordinated template update.
+The output binds the artifact supplied by the caller; it is not an independent
+attestation that caller build scripts are benign.
 
 The Windows verifier requires a valid Authenticode signature, an RFC3161
 timestamp, the expected profile and code-signing EKUs, and a chain rooted in

@@ -64,7 +64,7 @@ def assert_contract(workflows, action, contract, config):
             if filename == "bump-version.yml" or filename == "release.yml" and job == "publish":
                 expected_permissions = {"contents": "write"}
             elif filename == "release.yml" and job == "sign-windows":
-                expected_permissions = {"contents": "read", "id-token": "write"}
+                expected_permissions = {"contents": "read", "actions": "read", "id-token": "write"}
             assert actual.get("permissions", workflow["permissions"]) == expected_permissions
             if "uses" not in actual:
                 checkouts = [step for step in steps(workflow, job)
@@ -82,8 +82,14 @@ def assert_contract(workflows, action, contract, config):
                     }
             for step in steps(workflow, job):
                 if step.get("uses", "").startswith("actions/download-artifact@"):
-                    assert set(step["with"]) == {"name", "path"}
-                    assert "${{ github.sha }}" in step["with"]["name"]
+                    if "artifact-ids" in step["with"]:
+                        assert step["with"] == {
+                            "artifact-ids": "${{ needs.sign-windows.outputs.signed-artifact-id }}",
+                            "merge-multiple": "true", "path": ".central-signing",
+                        }
+                    else:
+                        assert set(step["with"]) == {"name", "path"}
+                        assert "${{ github.sha }}" in step["with"]["name"]
                 if step.get("uses", "").startswith("actions/upload-artifact@"):
                     assert step["with"]["if-no-files-found"] in ("error", "ignore")
                     # upload-artifact@v4 treats a dot-directory as hidden and uploads nothing.
@@ -175,26 +181,29 @@ def assert_contract(workflows, action, contract, config):
     )
     assert release["jobs"]["build"]["uses"] == "./.github/workflows/test.yml"
     assert set(release["jobs"]["build"]) == {"needs", "if", "uses"}
-    for job in ("build", "sign-windows", "sign-package"):
+    for job in ("build", "prepare-windows", "sign-package"):
         assert release["jobs"][job]["if"] == expected_if
-    assert release["jobs"]["sign-windows"]["environment"] == config["signing_environment"]
     assert release["jobs"]["verify-windows"]["environment"] == config["signing_environment"]
-    winsteps = steps(release, "sign-windows")
-    assert winsteps.index(named(release, "sign-windows", "Validate tested Windows input")) < winsteps.index(
-        named(release, "sign-windows", "Sign Windows executable"))
-    assert winsteps.index(named(release, "sign-windows", "Sign Windows executable")) < winsteps.index(
-        named(release, "sign-windows", "Verify Windows signature"))
-    windows_sign = named(release, "sign-windows", "Sign Windows executable")
-    assert windows_sign["with"]["file-digest"] == "SHA256"
-    assert windows_sign["with"]["timestamp-digest"] == "SHA256"
-    assert windows_sign["with"]["timestamp-rfc3161"] == "http://timestamp.acs.microsoft.com"
-    assert windows_sign["with"]["cache-dependencies"] == "false"
-    assert "@@PRODUCT@@" not in windows_sign["with"]["files"]
+    windows_sign = release["jobs"]["sign-windows"]
+    assert windows_sign["uses"] == (
+        "miyako/4d-windows-signing/.github/workflows/sign-windows.yml@"
+        "64b109de5473650452815bffe045dc2006abfaf4"
+    )
+    assert windows_sign["with"] == {
+        "unsigned-artifact-id": "${{ needs.prepare-windows.outputs.artifact-id }}",
+        "unsigned-artifact-digest": "${{ needs.prepare-windows.outputs.artifact-digest }}",
+    }
+    assert "steps" not in windows_sign and "environment" not in windows_sign
+    winsteps = steps(release, "prepare-windows")
+    assert "verify-windows-input" in named(release, "prepare-windows", "Validate tested Windows input")["run"]
+    assert winsteps[-1]["with"]["name"] == "windows-unsigned-${{ github.run_id }}-${{ github.run_attempt }}"
+    assert winsteps[-1]["with"]["path"] == f'.signed-distribution/{config["product"]}.4DX'
     assert "verify_windows_distribution.py" in named(
         release, "verify-windows", "Verify final Windows distribution")["run"]
     assert "verify-windows-signature.ps1" in named(
         release, "verify-windows", "Verify final Windows distribution")["run"]
-    assert "--signed-windows" in named(release, "sign-package", "Assemble verified source-bound inputs")["run"]
+    assembly_sign = named(release, "sign-package", "Assemble verified source-bound inputs")["run"]
+    assert assembly_sign.index("verify-central-output") < assembly_sign.index("--signed-windows")
     assert release["jobs"]["sign-package"]["environment"] == config["signing_environment"]
     sign = named(release, "sign-package", "Developer ID sign, notarize, and package")
     secrets = {
@@ -229,7 +238,8 @@ def assert_contract(workflows, action, contract, config):
             {"name": "native-windows-${{ github.sha }}", "path": ".package-inputs/windows"},
         ]
         if job == "sign-package":
-            expected_downloads.append({"name": "signed-windows-${{ github.sha }}", "path": ".signed-distribution"})
+            expected_downloads.append({"artifact-ids": "${{ needs.sign-windows.outputs.signed-artifact-id }}",
+                                       "merge-multiple": "true", "path": ".central-signing"})
         assert downloads == expected_downloads
     publish_steps = steps(release, "publish")
     assert publish_steps[2]["with"] == {"name": signed_name, "path": ".signed-distribution"}

@@ -357,7 +357,7 @@ def render(config, root=ROOT):
     ignored = [
         f"/{config['build_dir']}/", f"/{values['TEST_ROOT']}/Plugins/",
         "/.local-tools/", "/.package-inputs/", "/.package-validation/",
-        "/.release-package/", "/.signed-distribution/", "/.signed-extracted/",
+        "/.release-package/", "/.signed-distribution/", "/.signed-extracted/", "/.central-signing/",
         "/.publish-extracted/", "/.draft-upload-check/", "/.draft-extracted/",
         "/.release-notes", "__pycache__/",
     ]

@@ -162,6 +162,73 @@ class Fixture(unittest.TestCase):
 
 
 class PackageTests(Fixture):
+    def central_fixture(self):
+        source = self.inputs / "windows/payload" / package.layout()["win"]
+        unsigned = source.read_bytes()
+        signed = make_signed_pe(unsigned)
+        output = self.root / "central"
+        for folder, data in (("original", unsigned), ("signed", signed)):
+            (output / folder).mkdir(parents=True)
+            (output / folder / "get-icon.4DX").write_bytes(data)
+        env = {
+            "GITHUB_REPOSITORY": "owner/plugin", "GITHUB_REPOSITORY_ID": "123",
+            "GITHUB_REPOSITORY_OWNER_ID": "456",
+            "GITHUB_WORKFLOW_REF": "owner/plugin/.github/workflows/release.yml@refs/heads/main",
+            "GITHUB_REF": "refs/heads/main", "GITHUB_EVENT_NAME": "workflow_dispatch",
+            "GITHUB_RUN_ID": "789", "GITHUB_RUN_ATTEMPT": "1",
+            "UNSIGNED_ARTIFACT_ID": "432", "UNSIGNED_ARTIFACT_DIGEST": "a" * 64,
+        }
+        evidence = {
+            "schema_version": 1,
+            "source": {
+                "repository": env["GITHUB_REPOSITORY"], "repository_id": "123",
+                "owner_id": "456", "workflow_ref": env["GITHUB_WORKFLOW_REF"],
+                "service_workflow_ref": package.CENTRAL_WORKFLOW, "ref": env["GITHUB_REF"],
+                "event": "workflow_dispatch", "commit": BINDING["source_commit"],
+                "run_id": "789", "run_attempt": "1", "artifact_id": "432",
+                "artifact_sha256": "a" * 64,
+                "policy_ref": "miyako/4d-windows-signing@refs/heads/main", "policy_sha": "b" * 40,
+            },
+            "files": [{
+                "path": "get-icon.4DX", "original_sha256": hashlib.sha256(unsigned).hexdigest(),
+                "signed_sha256": hashlib.sha256(signed).hexdigest(),
+                "signature": {
+                    "valid": True, "timestamped": True, "profile_eku": package.CENTRAL_PROFILE_EKU,
+                    "signer_root_sha256": package.CENTRAL_ROOT,
+                    "timestamp_root_sha256": package.CENTRAL_ROOT,
+                },
+            }],
+        }
+        package.write_json(output / "evidence.json", evidence)
+        return output, env, evidence
+
+    def test_central_output_accepts_only_same_run_bound_signing(self):
+        output, env, evidence = self.central_fixture()
+        with patch.dict(os.environ, env, clear=True):
+            package.verify_central_output(self.inputs / "windows", output)
+            for key, value in (("run_attempt", "2"), ("service_workflow_ref", "wrong"),
+                               ("artifact_id", "999"), ("artifact_sha256", "0" * 64)):
+                altered = json.loads(json.dumps(evidence))
+                altered["source"][key] = value
+                package.write_json(output / "evidence.json", altered)
+                with self.subTest(key=key), self.assertRaisesRegex(package.PackageError, "this run"):
+                    package.verify_central_output(self.inputs / "windows", output)
+            package.write_json(output / "evidence.json", evidence)
+            (output / "signed/get-icon.4DX").write_bytes(b"tampered")
+            with self.assertRaisesRegex(package.PackageError, "file hashes"):
+                package.verify_central_output(self.inputs / "windows", output)
+
+    def test_central_output_rejects_wrong_profile_and_extra_files(self):
+        output, env, evidence = self.central_fixture()
+        with patch.dict(os.environ, env, clear=True):
+            evidence["files"][0]["signature"]["profile_eku"] = "wrong"
+            package.write_json(output / "evidence.json", evidence)
+            with self.assertRaisesRegex(package.PackageError, "approved profile"):
+                package.verify_central_output(self.inputs / "windows", output)
+            (output / "extra").write_bytes(b"x")
+            with self.assertRaisesRegex(package.PackageError, "layout mismatch"):
+                package.verify_central_output(self.inputs / "windows", output)
+
     def test_windows_signature_binds_exact_tested_binary(self):
         package.verify_windows_input(self.inputs / "windows")
         payload = self.assemble_windows_signed()

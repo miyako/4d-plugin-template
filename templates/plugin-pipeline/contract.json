@@ -40,7 +40,7 @@
     "release.yml": {
       "name": "Build",
       "events": ["workflow_dispatch"],
-      "jobs": {"authorize": [], "build": ["authorize"], "sign-windows": ["build"], "sign-package": ["build", "sign-windows"], "verify-windows": ["sign-package"], "publish": ["sign-package", "verify-windows"]},
+      "jobs": {"authorize": [], "build": ["authorize"], "prepare-windows": ["build"], "sign-windows": ["prepare-windows"], "sign-package": ["build", "prepare-windows", "sign-windows"], "verify-windows": ["sign-package"], "publish": ["sign-package", "verify-windows"]},
       "permissions": {"contents": "read"}
     }
   },

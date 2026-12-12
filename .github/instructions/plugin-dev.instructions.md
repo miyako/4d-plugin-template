@@ -1067,10 +1067,9 @@ publication. No PAT or tag-event chaining is required.
 
 Generate both workflows through the canonical generator; do not duplicate their
 implementation in project guidance. Credential setup below is separate from
-release authorization. Configure the Windows identity and profile variables
-only after reviewing the [Windows signing prerequisites and qualification
-gate](../../docs/plugin-pipeline.md#windows-artifact-signing); the existing
-Apple helper does not configure Azure.
+release authorization. Plugin repositories are not yet enrolled in the central
+Windows signer; see the [signing prerequisites and qualification gate](../../docs/plugin-pipeline.md#windows-artifact-signing).
+The Apple helper does not configure Azure.
 
 ### Required GitHub Secrets for Release
 
