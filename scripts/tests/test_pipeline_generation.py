@@ -318,7 +318,11 @@ class PipelineGenerationTests(unittest.TestCase):
         self.assertNotRegex(script, r"Get-ChildItem[^\r\n]*signtool\.exe[^\r\n]*-Recurse")
         self.assertIn("Join-Path $_.FullName 'x64\\signtool.exe'", script)
         for marker in (
-            "Creating temporary test certificate",
+            "Preparing temporary certificate request",
+            "Creating self-signed test certificate",
+            "Exporting public test certificate",
+            "Adding temporary test certificate to LocalMachine",
+            "Exporting temporary signing key",
             "Building synthetic PE fixture with CMake",
             "Locating SignTool in installed Windows SDK versions",
             "Signing synthetic .4DX with SignTool",
@@ -326,6 +330,11 @@ class PipelineGenerationTests(unittest.TestCase):
             "Checking PE byte binding and tamper rejection",
         ):
             self.assertIn(marker, script)
+        self.assertIn("$env:RUNNER_ENVIRONMENT -ne 'github-hosted'", script)
+        self.assertIn("[int] $TimeoutMilliseconds = 45000", script)
+        self.assertIn("$process.WaitForExit($TimeoutMilliseconds)", script)
+        self.assertIn("$process.Kill($true)", script)
+        self.assertIn("'-delstore', $name, $certificate.Thumbprint", script)
 
     def test_deterministic_idempotent_and_check(self):
         first = generator.generate(self.config, self.output, root=self.fixture)
