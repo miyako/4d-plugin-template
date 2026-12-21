@@ -552,6 +552,16 @@ and adds no release action beyond **Bump version / Build**; unsigned checks stay
 4. Record the released version, immutable source/run, exercised configurations
    and remaining gates; synchronize translated installation/qualification text.
    A production-signed offline smoke still does not qualify live Windows calls.
+   Any quoted provenance — the legacy product's name and year of release — must
+   come from the source guide itself, not from an earlier paraphrase; a wrong
+   year spreads to the README, changelog, compatibility matrix and site copy at once.
+5. For a plugin in the shared Windows signing fleet, record the verified result
+   in the signing repository's
+   [`fleet-inventory.tsv`](https://github.com/miyako/4d-windows-signing/blob/main/docs/fleet-inventory.tsv)
+   (tier, status, observed OIDC subject, release/run evidence) and only then list
+   the plugin on `miyako.github.io`, which admits a plugin once its Windows binary
+   is signed. An enrolled plugin that releases without this record keeps a stale
+   `NA-no-windows-release` row and stays absent from the index.
 
 The [Redis 0.1.2 public release](https://github.com/miyako/4d-plugin-redis/releases/tag/v0.1.2)
 illustrates the distinction: its
