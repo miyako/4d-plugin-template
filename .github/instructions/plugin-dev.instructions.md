@@ -491,6 +491,33 @@ guidance/pipeline tests, not that SDK adapter; the greeting scaffold on `example
 has no BLOB command. Do not add a competing unqualified adapter to the generator
 or claim scaffold synchronization.
 
+**Disposing the previous handle is a double free.** The SDK documentation says that the
+handle in a BLOB parameter "belongs to 4D; never dispose of it"
+([`PA_GetBlobHandleParameter`](https://developer.4d.com/4D-Plugin-SDK/CMU84748.HTM)) and
+that "the previous BLOB in the parameter is disposed" when you set a new one
+([`PA_SetBlobHandleParameter`](https://developer.4d.com/4D-Plugin-SDK/CMU84602.HTM)). The
+SDK function only stores the handle, so that disposal is 4D's, not a missing step for you
+to add. (`PA_SetPictureParameter` does dispose the old picture itself; do not copy that
+pattern to BLOBs.)
+
+`4d-plugin-hidapi` up to 1.0.8 got this wrong in the legacy `C_BLOB.cpp` helper that older
+plugins carry: `CBytes::toParamAtIndex()` calls `PA_DisposeHandle` on the old handle. On
+Windows, `hid_read` returned correct data several times, then 4D crashed one to two seconds
+after the first read. Release 1.0.9 only removed that call
+([fix](https://github.com/miyako/4d-plugin-hidapi/commit/18f6864)), and the user who
+reported the crash confirmed that it stopped. When you adopt that helper, search it for
+`PA_DisposeHandle` and remove the call on the parameter's old handle.
+
+Two lessons from that bug:
+
+- **A delayed crash points to an earlier call.** Heap corruption shows up later, in
+  unrelated code. Compare the commands that crash with those that do not: here
+  `hid_write` read a BLOB the same way and was fine, which left the BLOB output.
+- **A fake host tests your assumption, not 4D's rule.** The 1.0.8 regression test asserted
+  that the plugin had freed the old handle, so it passed because of the bug. Take the
+  ownership rules of a fake host from the SDK documentation, and let the fake host, not the
+  plugin, dispose the previous value.
+
 ### Working with 4D Pictures
 
 A 4D `Picture` is a **container** of multiple representations (formats). Each representation has a UTI string (semicolon-delimited identifiers including file extensions and MIME types). To extract pixel data (e.g. PNG), you must iterate representations to find the right format.
@@ -2726,3 +2753,37 @@ return ($all[$language]=Null ? $all.en : $all[$language])[$name]
 `compatibilityVersion` chooses the 4D that CI uses; it does not make your newer local 4D
 refuse anything. Compile with the oldest supported version before you push, or read the
 CI result before you build on it. Here the fix was a variable for the part in parentheses.
+
+### 47. Finish pending I/O before freeing its buffers (Windows)
+
+After an overlapped `ReadFile` or `WriteFile` returns `ERROR_IO_PENDING`, Windows owns the
+buffer and the `OVERLAPPED` structure until the operation completes. A wait that times out
+does not end the operation. `CancelIo` and `CancelIoEx` only request cancellation, and
+`CancelIo` covers only operations that the calling thread started, while a 4D command can
+run on a different thread each time. Freeing the memory too early lets Windows write into
+memory that something else now uses, which looks like the delayed crash described in
+[Typed BLOB output and staged ownership](#typed-blob-output-and-staged-ownership).
+
+Cancel, wait for completion, and only then free:
+
+```c
+if (read_pending) {
+    DWORD n;
+    CancelIoEx(handle, &ol);
+    GetOverlappedResult(handle, &ol, &n, TRUE);  /* TRUE: wait until it has ended */
+}
+CloseHandle(ol.hEvent);
+CloseHandle(handle);
+free(read_buf);
+```
+
+Check wrapped libraries for this too, above all commands with a timeout followed by a close
+command. hidapi 0.15.0 calls only `CancelIo` in `hid_close`; 0.16.0 cancels and waits
+([upstream change](https://github.com/libusb/hidapi/commit/1daa3797155806ca02d8767ef1c9f9022c21c72a)).
+`4d-plugin-hidapi` linked a prebuilt `hidapi.lib` without the fix, which nothing in the
+repository showed. It now compiles the unmodified 0.16.0 source, pinned by SHA-256
+([PR](https://github.com/miyako/4d-plugin-hidapi/pull/10)). The old library also fails
+`scripts/check_windows_libs.py`, because it contains LTCG objects
+([pitfall 37](#37-vendored-windows-libraries-must-match-headers-crt-and-toolset)). This
+defect was found by reading the source: no crash has been traced to it, and the new close
+path has not been tested with a device.

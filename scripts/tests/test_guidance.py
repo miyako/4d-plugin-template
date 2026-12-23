@@ -74,6 +74,16 @@ class GuidanceTests(unittest.TestCase):
         self.assertIn("`PRINT SELECTION` was not tried.", guide)
         self.assertIn("--config <new file> --output . --update-managed", docs)
 
+    def test_blob_parameter_and_pending_io_ownership_guidance(self):
+        guide = (ROOT / ".github/instructions/plugin-dev.instructions.md").read_text(encoding="utf-8")
+        self.assertIn("**Disposing the previous handle is a double free.**", guide)
+        self.assertIn("**A fake host tests your assumption, not 4D's rule.**", guide)
+        self.assertIn("### 47. Finish pending I/O before freeing its buffers (Windows)", guide)
+        self.assertIn("#typed-blob-output-and-staged-ownership", guide)
+        self.assertLess(guide.index("CancelIoEx(handle, &ol);"),
+                        guide.index("GetOverlappedResult(handle, &ol, &n, TRUE);"))
+        self.assertIn("no crash has been traced to it", guide)
+
     def test_pipeline_docs_distinguish_permissions_without_local_install_history(self):
         docs = (ROOT / "docs/plugin-pipeline.md").read_text()
         self.assertIn("within the release workflow", docs)
