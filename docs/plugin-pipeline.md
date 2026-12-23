@@ -84,7 +84,10 @@ exact pin before native work. It must not bypass or duplicate release gates.
 
 For an owned pipeline, `--update-managed` replaces only files whose current
 bytes still match `.github/plugin-pipeline-generated.json`; hand-edited or
-missing managed files fail instead of being overwritten. The separately
+missing managed files fail instead of being overwritten. This includes
+`.github/plugin-pipeline.json` itself: to change the configuration, leave that file as
+it is, write the new version outside the repository, and pass it with
+`--config <new file> --output . --update-managed`. The separately
 authorized `--replace-legacy-workflows` migration replaces only the three
 canonical workflow filenames, not unrelated workflows or helper files. Do not
 use migration mode to bypass ownership checks. Managed ignore and LF attributes
