@@ -71,7 +71,7 @@ class GuidanceTests(unittest.TestCase):
                         "### 45. `PA_ExecuteObjectMethod` passes uninitialized variables",
                         "### 46. Test compiled code, and with the oldest 4D that you support"):
             self.assertIn(heading, guide)
-        self.assertIn("`PRINT RECORD` and `PRINT SELECTION` were not tried.", guide)
+        self.assertIn("`PRINT SELECTION` was not tried.", guide)
         self.assertIn("--config <new file> --output . --update-managed", docs)
 
     def test_pipeline_docs_distinguish_permissions_without_local_install_history(self):

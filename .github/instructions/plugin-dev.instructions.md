@@ -2663,10 +2663,18 @@ these tests. `POST CLICK` and `POST KEY` reach only the application in front.
 - 4D makes a **second instance** of the area for printing, with its own initialization
   event. It does not have the document of the area on screen: the form method has to
   fill it, or the plug-in has to load it from the record.
-- **`Print form` does not let the area grow.** 4D 21.3 sends `eAE_GetPrintSize`, but an
-  answer of 1200 points for an area of 600 was followed by one `eAE_PrintBand` with the
-  original 600 points, and the rest was cut. Do not promise that a printed area grows to
-  its content. `PRINT RECORD` and `PRINT SELECTION` were not tried.
+- **The area does not grow.** Measured in 4D 21.3 with an area of 600 points:
+  - `Print form` sends `eAE_GetPrintSize` (28) after the form method has run. An answer
+    of 1200 changed nothing.
+  - `PRINT RECORD` sends `eAE_TestPrintSize` (27) instead, **before** the form method
+    fills the area. An answer of 750 changed nothing. It then draws with `eAE_Update`,
+    not `eAE_PrintBand`.
+
+  Both drew 600 points and cut the rest. Do not promise that a printed area grows to its
+  content. `PRINT SELECTION` was not tried.
+- **Do not keep a layout made during these events** without checking that the document is
+  still the same. A layout prepared on event 27 is empty, and printing it later gives a
+  blank area.
 - **On Windows the area is not asked to print** with 4D's default printing layer. Call
   `SET PRINT OPTION(Legacy printing layer option; 1)` before `OPEN PRINTING JOB`, and
   tell the users of the plug-in to do the same.
