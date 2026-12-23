@@ -1632,6 +1632,12 @@ Plugins/
 ```
 This mirrors the macOS `.bundle` structure but as a plain folder hierarchy.
 
+**f) Define `UNICODE` for the plugin, not for vendored C libraries.**
+A C library that passes `char *` to `FindFirstFile` and its like does not compile when
+`UNICODE` is defined for it. lexbor 3.0.1 failed this way with Clang 22. Set the
+definitions `PRIVATE` on the plugin target, or undefine them for the library:
+`target_compile_options(<library> PRIVATE /UUNICODE /U_UNICODE)`.
+
 ### 19. catalog.4DCatalog must not be empty
 
 A minimal catalog with no tables must still contain the base element with `name`, `uuid`, `collation_locale`, a `DEFAULT_SCHEMA`, and `journal_file` settings:
@@ -2615,3 +2621,100 @@ fixes in [`cd2ae08`](https://github.com/miyako/4d-plugin-sign-pdf-versy/commit/c
 and [`a8180db`](https://github.com/miyako/4d-plugin-sign-pdf-versy/commit/a8180db4f15c7b54ff5e73c62ce375d22a2d39d9)).
 The `/m` rewrite was fixed in the same change before it failed, so it is a precaution,
 not an observed failure.
+
+### 43. Plug-in areas in forms: events, focus and input methods
+
+Seen with 4D 21 while building
+[4d-plugin-4D-Write](https://github.com/miyako/4d-plugin-4D-Write). The first two were
+also found independently by `4d-plugin-4D-Chart`.
+
+- **A form area starts with `eAE_InitAdvancedProperties` (602)**, not only
+  `eAE_InitArea` (16), which areas in plug-in windows receive. Create the area on
+  whichever comes first, and ignore the other. 4D then sizes a form area in several
+  steps, starting from nothing: do not compute scrolling before there is room.
+- **`eAE_MouseUp` may not arrive.** While a press is open, ask the system whether the
+  button is still down on every event, `eAE_Idle` included, and end the press yourself.
+- **Nothing says that the pointer left the area.** To remove a hover effect or a tooltip,
+  compare `MOUSE POSITION` (command 468) with the area's rectangle on `eAE_Idle`.
+- **`eAE_Deselect` can arrive when your own native input view takes the focus** (an
+  `NSView` for text input, for example). Ignore it while that view has the focus,
+  otherwise typing stops right after a click.
+- **Windows: no input method opens in the area.** 4D takes the input context away from
+  its window while none of its own fields is edited. Lend one while the area takes text,
+  and take it back afterwards, only if you were the one who lent it:
+
+```cpp
+// gaining the text focus
+if (HIMC c = ImmGetContext(hwnd)) ImmReleaseContext(hwnd, c);
+else lent = ImmAssociateContextEx(hwnd, nullptr, IACE_DEFAULT);
+// losing it
+if (lent) { ImmAssociateContextEx(hwnd, nullptr, 0); lent = false; }
+```
+
+A test that sends made-up `WM_IME_*` messages passes without an input context. Make it
+fail when `ImmGetContext` returns null, and try a real input method by hand.
+([code](https://github.com/miyako/4d-plugin-4D-Write/blob/641d75f/Write/src/plugin/HostWin.cpp))
+
+tool4d has no forms, so none of this shows in CI. Drive the 4D application itself for
+these tests. `POST CLICK` and `POST KEY` reach only the application in front.
+
+### 44. Plug-in areas on printed forms
+
+- 4D makes a **second instance** of the area for printing, with its own initialization
+  event. It does not have the document of the area on screen: the form method has to
+  fill it, or the plug-in has to load it from the record.
+- **`Print form` does not let the area grow.** 4D 21.3 sends `eAE_GetPrintSize`, but an
+  answer of 1200 points for an area of 600 was followed by one `eAE_PrintBand` with the
+  original 600 points, and the rest was cut. Do not promise that a printed area grows to
+  its content. `PRINT RECORD` and `PRINT SELECTION` were not tried.
+- **On Windows the area is not asked to print** with 4D's default printing layer. Call
+  `SET PRINT OPTION(Legacy printing layer option; 1)` before `OPEN PRINTING JOB`, and
+  tell the users of the plug-in to do the same.
+
+Check the printed page, not only that a PDF exists and has some size: a test like that
+passed here while half of the text was missing.
+
+### 45. `PA_ExecuteObjectMethod` passes uninitialized variables
+
+In the SDK at `cd97d18`, `PA_ExecuteObjectMethod` declares `PA_Variable col;` and
+`PA_Variable name;` without initializing them. `PA_SetObjectVariable` and
+`PA_SetStringVariable` set `fType` and the value, but never `fFiller`, so 4D receives a
+random byte. Calls worked most of the time and crashed 4D at random; they stopped
+crashing with cleared variables. It is the same kind of mistake as
+[pitfall 15](#15-pa_jsonparse-sdk-bug--crashes-with-evk_object).
+
+Until your pinned SDK initializes them, make the call yourself, with `PA_Variable x{};`
+for every variable, and `EngineBlock b{};`:
+
+```cpp
+std::vector<PA_Variable *> p{&object, &name /* , arguments */};
+PA_Variable result{};
+result.fType = eVK_Undefined;
+EngineBlock b{};
+b.fPtr1 = p.data();
+b.fPtr2 = &result;
+b.fParam2 = sLONG_PTR(p.size());
+Call4D(EX_CALL_OBJ_FUNCTION, &b);
+```
+
+### 46. Test compiled code, and with the oldest 4D that you support
+
+**Compiled and interpreted code pass `&Z` differently.** A command that makes one of its
+`&Z` parameters point to another variable finds the pointer itself in the parameter slot
+in interpreted code, and a `PA_Variable` that holds a handle to it in compiled code. The
+wrong one crashes compiled databases only. (Writing *through* the pointer, as in
+[pitfall 23](#23-writing-output-strings-via-pointer-parameters-z), is not affected.)
+Run the test project twice: as it is, then after `Compile project` with
+`--opening-mode compiled`.
+
+**A newer 4D accepts code that the oldest one refuses.** This line compiled in 4D 21 R5
+and 21.3, but the tool4d that CI downloads for `"compatibilityVersion": 2101` reported a
+syntax error, because of the index after the parentheses:
+
+```4d
+return ($all[$language]=Null ? $all.en : $all[$language])[$name]
+```
+
+`compatibilityVersion` chooses the 4D that CI uses; it does not make your newer local 4D
+refuse anything. Compile with the oldest supported version before you push, or read the
+CI result before you build on it. Here the fix was a variable for the part in parentheses.

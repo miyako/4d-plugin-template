@@ -63,6 +63,17 @@ class GuidanceTests(unittest.TestCase):
         self.assertIn('( cd "$dest" && tar -xzf - ) < "$archive"', guide)
         self.assertIn("Rosetta runs are native evidence, not x86_64 4D acceptance.", guide)
 
+    def test_plugin_area_and_compiled_mode_guidance(self):
+        guide = (ROOT / ".github/instructions/plugin-dev.instructions.md").read_text(encoding="utf-8")
+        docs = (ROOT / "docs/plugin-pipeline.md").read_text(encoding="utf-8")
+        for heading in ("### 43. Plug-in areas in forms: events, focus and input methods",
+                        "### 44. Plug-in areas on printed forms",
+                        "### 45. `PA_ExecuteObjectMethod` passes uninitialized variables",
+                        "### 46. Test compiled code, and with the oldest 4D that you support"):
+            self.assertIn(heading, guide)
+        self.assertIn("`PRINT RECORD` and `PRINT SELECTION` were not tried.", guide)
+        self.assertIn("--config <new file> --output . --update-managed", docs)
+
     def test_pipeline_docs_distinguish_permissions_without_local_install_history(self):
         docs = (ROOT / "docs/plugin-pipeline.md").read_text()
         self.assertIn("within the release workflow", docs)
